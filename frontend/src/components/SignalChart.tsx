@@ -1,232 +1,173 @@
 import React, { useMemo } from 'react';
-import { View, Text, StyleSheet, Dimensions, Platform } from 'react-native';
-import Svg, { Polyline, Line, Rect, Text as SvgText, Defs, LinearGradient, Stop } from 'react-native-svg';
-import { COLORS, getSignalColor } from '@/src/constants/theme';
+import { View, StyleSheet } from 'react-native';
+import Svg, {
+  Polyline, Line, Rect, Text as SvgText,
+  Defs, LinearGradient, Stop, Circle,
+} from 'react-native-svg';
 import type { WiFiReading } from '@/src/hooks/useWiFiSignal';
 
-const CHART_W = Dimensions.get('window').width - 64;
-const CHART_H = 140;
-const PADDING = { top: 10, right: 10, bottom: 20, left: 42 };
-const PLOT_W = CHART_W - PADDING.left - PADDING.right;
-const PLOT_H = CHART_H - PADDING.top - PADDING.bottom;
-
-// dBm range
 const MIN_DBM = -100;
-const MAX_DBM = -20;
-const RANGE = MAX_DBM - MIN_DBM; // 80
+const MAX_DBM = -30;
+const RANGE = MAX_DBM - MIN_DBM; // 70
+const PAD = { top: 16, bottom: 24, left: 8, right: 40 };
+const GRID = [-30, -40, -50, -60, -70, -80, -90];
 
-const GRID_LINES = [-20, -40, -60, -80, -100];
-
-function dbmToY(dbm: number): number {
-  const ratio = (dbm - MIN_DBM) / RANGE; // 0 (weak) to 1 (strong)
-  return PADDING.top + PLOT_H * (1 - ratio);
+interface TaggedPoint {
+  label: string;
+  rssi: number;
+  index: number; // position in the history
 }
 
 interface Props {
+  width: number;
+  height: number;
   history: WiFiReading[];
+  taggedPoints?: TaggedPoint[];
 }
 
-export function SignalChart({ history }: Props) {
-  const hasRealData = useMemo(
-    () => history.some((r) => r.rssi !== null),
+function dbmToY(dbm: number, plotH: number): number {
+  const clamped = Math.max(MIN_DBM, Math.min(MAX_DBM, dbm));
+  const ratio = (clamped - MIN_DBM) / RANGE;
+  return PAD.top + plotH * (1 - ratio);
+}
+
+function getColor(rssi: number): string {
+  if (rssi >= -50) return '#22C55E';
+  if (rssi >= -60) return '#4ADE80';
+  if (rssi >= -70) return '#FACC15';
+  if (rssi >= -80) return '#FB923C';
+  return '#EF4444';
+}
+
+export function SignalLineChart({ width, height, history, taggedPoints }: Props) {
+  const PLOT_W = width - PAD.left - PAD.right;
+  const PLOT_H = height - PAD.top - PAD.bottom;
+
+  const validReadings = useMemo(
+    () => history.filter((r) => r.rssi !== null),
     [history],
   );
 
-  const points = useMemo(() => {
-    const valid = history.filter((r) => r.rssi !== null);
-    if (valid.length < 2) return '';
-    const step = PLOT_W / (valid.length - 1);
-    return valid
-      .map((r, i) => `${PADDING.left + i * step},${dbmToY(r.rssi!)}`)
+  const step = validReadings.length > 1 ? PLOT_W / (validReadings.length - 1) : PLOT_W;
+
+  const linePoints = useMemo(() => {
+    if (validReadings.length < 2) return '';
+    return validReadings
+      .map((r, i) => `${PAD.left + i * step},${dbmToY(r.rssi!, PLOT_H)}`)
       .join(' ');
-  }, [history]);
+  }, [validReadings, PLOT_H, step]);
 
-  const lastRSSI = history.length > 0 ? (history[history.length - 1].rssi ?? null) : null;
-  const lineColor = lastRSSI !== null ? getSignalColor(lastRSSI) : COLORS.textLight;
-
-  // Gradient fill points (closed polygon)
   const fillPoints = useMemo(() => {
-    const valid = history.filter((r) => r.rssi !== null);
-    if (valid.length < 2) return '';
-    const step = PLOT_W / (valid.length - 1);
-    const top = valid
-      .map((r, i) => `${PADDING.left + i * step},${dbmToY(r.rssi!)}`)
+    if (validReadings.length < 2) return '';
+    const top = validReadings
+      .map((r, i) => `${PAD.left + i * step},${dbmToY(r.rssi!, PLOT_H)}`)
       .join(' ');
-    const bottomRight = `${PADDING.left + (valid.length - 1) * step},${PADDING.top + PLOT_H}`;
-    const bottomLeft = `${PADDING.left},${PADDING.top + PLOT_H}`;
-    return `${top} ${bottomRight} ${bottomLeft}`;
-  }, [history]);
+    const lastX = PAD.left + (validReadings.length - 1) * step;
+    return `${top} ${lastX},${PAD.top + PLOT_H} ${PAD.left},${PAD.top + PLOT_H}`;
+  }, [validReadings, PLOT_H, step]);
+
+  const lastRSSI = validReadings.length > 0 ? validReadings[validReadings.length - 1].rssi! : -70;
+  const lineColor = getColor(lastRSSI);
 
   return (
-    <View style={styles.container} testID="signal-chart">
-      <View style={styles.headerRow}>
-        <Text style={styles.title}>Signal Strength</Text>
-        <Text style={styles.unit}>(dBm)</Text>
-        {hasRealData && (
-          <View style={styles.liveDot}>
-            <View style={styles.liveDotInner} />
-            <Text style={styles.liveText}>LIVE</Text>
-          </View>
-        )}
-      </View>
+    <View style={[styles.container, { width, height }]}>
+      <Svg width={width} height={height}>
+        {/* Background */}
+        <Rect x={0} y={0} width={width} height={height} fill="#FAFBFC" rx={12} />
 
-      {!hasRealData ? (
-        <View style={styles.placeholder}>
-          <Text style={styles.placeholderTitle}>
-            {Platform.OS === 'web'
-              ? 'WiFi data requires a mobile device'
-              : 'Collecting signal data...'}
-          </Text>
-          <Text style={styles.placeholderSub}>
-            {Platform.OS === 'web'
-              ? 'Open this app on Android via Expo Go to see real-time WiFi signal'
-              : Platform.OS === 'ios'
-                ? 'iOS does not expose WiFi signal strength via standard APIs.\nA development build with native modules is required.'
-                : 'Waiting for signal readings...'}
-          </Text>
-        </View>
-      ) : (
-        <Svg width={CHART_W} height={CHART_H}>
-          {/* Background */}
-          <Rect x={0} y={0} width={CHART_W} height={CHART_H} fill={COLORS.surface} rx={8} />
+        {/* Horizontal grid lines + right-side dBm labels */}
+        {GRID.map((dbm) => {
+          const y = dbmToY(dbm, PLOT_H);
+          if (y < PAD.top || y > PAD.top + PLOT_H) return null;
+          return (
+            <React.Fragment key={dbm}>
+              <Line
+                x1={PAD.left} y1={y} x2={width - PAD.right} y2={y}
+                stroke="#E5E7EB" strokeWidth={0.5}
+                strokeDasharray={dbm === -60 ? '' : '4,4'}
+              />
+              <SvgText
+                x={width - 6} y={y + 4}
+                fontSize={10} fill="#94A3B8"
+                textAnchor="end" fontWeight="500"
+              >
+                {dbm}
+              </SvgText>
+            </React.Fragment>
+          );
+        })}
 
-          {/* Grid lines */}
-          {GRID_LINES.map((dbm) => {
-            const y = dbmToY(dbm);
-            return (
-              <React.Fragment key={dbm}>
-                <Line
-                  x1={PADDING.left} y1={y}
-                  x2={PADDING.left + PLOT_W} y2={y}
-                  stroke={COLORS.borderLight} strokeWidth={1}
-                  strokeDasharray="4,4"
-                />
-                <SvgText
-                  x={PADDING.left - 6} y={y + 3}
-                  fontSize={9} fill={COLORS.textMuted}
-                  textAnchor="end"
-                >
-                  {dbm}
-                </SvgText>
-              </React.Fragment>
-            );
-          })}
+        {/* dBm unit label */}
+        <SvgText
+          x={width - 6} y={PAD.top + PLOT_H + 16}
+          fontSize={9} fill="#94A3B8" textAnchor="end" fontWeight="600"
+        >
+          dBm
+        </SvgText>
 
-          {/* Signal zones (background bands) */}
-          <Rect
-            x={PADDING.left} y={dbmToY(-20)}
-            width={PLOT_W} height={dbmToY(-60) - dbmToY(-20)}
-            fill={COLORS.signalStrong} opacity={0.06}
+        {/* Gradient fill under line */}
+        {fillPoints ? (
+          <>
+            <Defs>
+              <LinearGradient id="chartFill" x1="0" y1="0" x2="0" y2="1">
+                <Stop offset="0" stopColor={lineColor} stopOpacity={0.25} />
+                <Stop offset="0.6" stopColor={lineColor} stopOpacity={0.08} />
+                <Stop offset="1" stopColor={lineColor} stopOpacity={0.01} />
+              </LinearGradient>
+            </Defs>
+            <Polyline points={fillPoints} fill="url(#chartFill)" stroke="none" />
+          </>
+        ) : null}
+
+        {/* Signal line */}
+        {linePoints ? (
+          <Polyline
+            points={linePoints}
+            fill="none"
+            stroke={lineColor}
+            strokeWidth={2}
+            strokeLinejoin="round"
+            strokeLinecap="round"
           />
-          <Rect
-            x={PADDING.left} y={dbmToY(-60)}
-            width={PLOT_W} height={dbmToY(-80) - dbmToY(-60)}
-            fill={COLORS.signalMedium} opacity={0.06}
-          />
-          <Rect
-            x={PADDING.left} y={dbmToY(-80)}
-            width={PLOT_W} height={dbmToY(-100) - dbmToY(-80)}
-            fill={COLORS.signalWeak} opacity={0.06}
-          />
+        ) : null}
 
-          {/* Fill area under line */}
-          <Defs>
-            <LinearGradient id="fillGrad" x1="0" y1="0" x2="0" y2="1">
-              <Stop offset="0" stopColor={lineColor} stopOpacity={0.3} />
-              <Stop offset="1" stopColor={lineColor} stopOpacity={0.02} />
-            </LinearGradient>
-          </Defs>
-          {fillPoints ? (
-            <Polyline points={fillPoints} fill="url(#fillGrad)" stroke="none" />
-          ) : null}
+        {/* Tagged points (rooms/places markers) */}
+        {taggedPoints?.map((tp, i) => {
+          const idx = Math.min(tp.index, validReadings.length - 1);
+          if (idx < 0 || validReadings.length < 2) return null;
+          const cx = PAD.left + idx * step;
+          const cy = dbmToY(tp.rssi, PLOT_H);
+          const col = getColor(tp.rssi);
+          return (
+            <React.Fragment key={`tp-${i}`}>
+              {/* Vertical dashed line */}
+              <Line x1={cx} y1={PAD.top} x2={cx} y2={PAD.top + PLOT_H}
+                stroke="#CBD5E1" strokeWidth={1} strokeDasharray="3,3" />
+              {/* Dot */}
+              <Circle cx={cx} cy={cy} r={5} fill={col} stroke="#fff" strokeWidth={2} />
+              {/* Label pill */}
+              <Rect x={cx - 28} y={cy - 24} width={56} height={18} rx={9} fill="#3B82F6" />
+              <SvgText x={cx} y={cy - 12} fontSize={10} fill="#fff"
+                textAnchor="middle" fontWeight="700">
+                {tp.label}
+              </SvgText>
+            </React.Fragment>
+          );
+        })}
 
-          {/* Line */}
-          {points ? (
-            <Polyline
-              points={points}
-              fill="none"
-              stroke={lineColor}
-              strokeWidth={2.5}
-              strokeLinejoin="round"
-              strokeLinecap="round"
-            />
-          ) : null}
-
-          {/* Current value dot */}
-          {lastRSSI !== null && points && (() => {
-            const valid = history.filter((r) => r.rssi !== null);
-            const step = PLOT_W / (valid.length - 1);
-            const cx = PADDING.left + (valid.length - 1) * step;
-            const cy = dbmToY(lastRSSI);
-            return (
-              <>
-                <Rect
-                  x={cx - 1.5} y={cy - 1.5}
-                  width={7} height={7} rx={3.5}
-                  fill={COLORS.white} stroke={lineColor} strokeWidth={2}
-                />
-              </>
-            );
-          })()}
-        </Svg>
-      )}
-
-      {/* Zone indicators */}
-      <View style={styles.zones}>
-        <View style={styles.zone}>
-          <View style={[styles.zoneDot, { backgroundColor: COLORS.signalStrong }]} />
-          <Text style={styles.zoneText}>Strong (&gt;-60)</Text>
-        </View>
-        <View style={styles.zone}>
-          <View style={[styles.zoneDot, { backgroundColor: COLORS.signalMedium }]} />
-          <Text style={styles.zoneText}>Fair (-60 to -80)</Text>
-        </View>
-        <View style={styles.zone}>
-          <View style={[styles.zoneDot, { backgroundColor: COLORS.signalWeak }]} />
-          <Text style={styles.zoneText}>Weak (&lt;-80)</Text>
-        </View>
-      </View>
+        {/* Current value dot (trailing end) */}
+        {validReadings.length >= 2 && (() => {
+          const cx = PAD.left + (validReadings.length - 1) * step;
+          const cy = dbmToY(lastRSSI, PLOT_H);
+          return (
+            <Circle cx={cx} cy={cy} r={4} fill={lineColor} stroke="#fff" strokeWidth={2} />
+          );
+        })()}
+      </Svg>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    backgroundColor: COLORS.white,
-    borderRadius: 14,
-    padding: 14,
-    marginHorizontal: 16,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-  },
-  headerRow: {
-    flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 10,
-  },
-  title: { fontSize: 14, fontWeight: '700', color: COLORS.textMain },
-  unit: { fontSize: 11, color: COLORS.textMuted },
-  liveDot: {
-    flexDirection: 'row', alignItems: 'center', gap: 4,
-    marginLeft: 'auto', backgroundColor: '#ECFDF5',
-    borderRadius: 10, paddingHorizontal: 8, paddingVertical: 3,
-  },
-  liveDotInner: {
-    width: 6, height: 6, borderRadius: 3, backgroundColor: COLORS.signalStrong,
-  },
-  liveText: { fontSize: 9, fontWeight: '800', color: COLORS.signalStrong, letterSpacing: 0.5 },
-  placeholder: {
-    height: CHART_H, alignItems: 'center', justifyContent: 'center',
-    backgroundColor: COLORS.surface, borderRadius: 8,
-  },
-  placeholderTitle: {
-    fontSize: 13, fontWeight: '600', color: COLORS.textMuted, textAlign: 'center',
-  },
-  placeholderSub: {
-    fontSize: 11, color: COLORS.textLight, textAlign: 'center', marginTop: 6, lineHeight: 16,
-  },
-  zones: {
-    flexDirection: 'row', justifyContent: 'center', gap: 12, marginTop: 10,
-  },
-  zone: { flexDirection: 'row', alignItems: 'center', gap: 4 },
-  zoneDot: { width: 8, height: 8, borderRadius: 4 },
-  zoneText: { fontSize: 9, color: COLORS.textMuted, fontWeight: '500' },
+  container: { borderRadius: 12, overflow: 'hidden' },
 });
