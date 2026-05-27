@@ -81,6 +81,12 @@ class ExportResponse(BaseModel):
     pdf_base64: str
     filename: str
 
+class SignalFeedEntry(BaseModel):
+    rssi: int
+    ssid: Optional[str] = None
+    bssid: Optional[str] = None
+    source: str = "manual"  # manual, shortcut, router, script
+
 
 # --- Helpers ---
 
@@ -245,6 +251,35 @@ async def get_project_stats(project_id: str):
         "strong_spots": sum(1 for r in rssi_values if r >= -60),
         "by_tag": by_tag,
     }
+
+
+# --- Signal Feed (external sources: Shortcuts, scripts, routers) ---
+
+@api_router.post("/signal-feed")
+async def post_signal_feed(data: SignalFeedEntry):
+    entry = {
+        "rssi": data.rssi,
+        "ssid": data.ssid,
+        "bssid": data.bssid,
+        "source": data.source,
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+    }
+    await db.signal_feed.insert_one(entry)
+    # Keep only recent entries (last 200)
+    count = await db.signal_feed.count_documents({})
+    if count > 200:
+        oldest = await db.signal_feed.find({}, {"_id": 1}).sort("timestamp", 1).limit(count - 200).to_list(count - 200)
+        if oldest:
+            ids = [o["_id"] for o in oldest]
+            await db.signal_feed.delete_many({"_id": {"$in": ids}})
+    return {"status": "ok", "rssi": data.rssi, "timestamp": entry["timestamp"]}
+
+@api_router.get("/signal-feed")
+async def get_signal_feed(limit: int = 60):
+    entries = await db.signal_feed.find(
+        {}, {"_id": 0}
+    ).sort("timestamp", -1).limit(min(limit, 120)).to_list(min(limit, 120))
+    return list(reversed(entries))
 
 
 # --- PDF Export ---

@@ -26,4 +26,8 @@ export const api = {
   deleteReading: (id: string) => request('DELETE', `/readings/${id}`),
   getStats: (projectId: string) => request('GET', `/projects/${projectId}/stats`),
   exportPDF: (projectId: string) => request('GET', `/projects/${projectId}/export`),
+  // Signal feed - for external sources (iOS Shortcuts, scripts, routers)
+  postSignalFeed: (data: { rssi: number; ssid?: string; bssid?: string; source?: string }) =>
+    request('POST', '/signal-feed', data),
+  getSignalFeed: (limit = 60) => request('GET', `/signal-feed?limit=${limit}`),
 };
