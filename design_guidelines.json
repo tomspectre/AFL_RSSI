@@ -1,0 +1,77 @@
+{
+  "theme": "light",
+  "archetype": "4 (Swiss & High-Contrast)",
+  "typography": {
+    "heading_font": "Work Sans",
+    "body_font": "IBM Plex Sans",
+    "scale": {
+      "h1": "text-4xl tracking-tight font-bold",
+      "h2": "text-2xl tracking-tight font-semibold",
+      "h3": "text-xl font-medium",
+      "body": "text-base leading-relaxed",
+      "small": "text-sm",
+      "overline": "text-xs tracking-[0.2em] uppercase font-bold"
+    }
+  },
+  "colors": {
+    "background": "#FFFFFF",
+    "surface": "#F9FAFB",
+    "surface_elevated": "#F3F4F6",
+    "primary": "#000000",
+    "text_main": "#111827",
+    "text_muted": "#4B5563",
+    "border": "#E5E7EB",
+    "signal": {
+      "strong": "#10B981", 
+      "medium": "#F59E0B", 
+      "weak": "#EF4444"
+    }
+  },
+  "layout_and_spacing": {
+    "container": "w-full max-w-md mx-auto h-[100dvh] flex flex-col overflow-hidden bg-white relative",
+    "padding": "p-4 md:p-6",
+    "border_radius": "rounded-none md:rounded-lg",
+    "shadows": "shadow-sm border border-gray-200"
+  },
+  "components": {
+    "buttons": {
+      "primary": "bg-black text-white hover:bg-gray-800 transition-colors h-12 flex items-center justify-center font-medium w-full",
+      "secondary": "bg-white text-black border border-gray-200 hover:bg-gray-50 transition-colors h-12 flex items-center justify-center font-medium w-full"
+    },
+    "cards": {
+      "base": "bg-white border border-gray-200 p-4 shadow-sm"
+    },
+    "bottom_sheet": {
+      "base": "absolute bottom-0 left-0 right-0 bg-white border-t border-gray-200 shadow-[0_-8px_30px_rgba(0,0,0,0.05)] p-4 pb-8 z-50 rounded-t-xl transition-transform"
+    },
+    "signal_gauge": {
+      "base": "flex flex-col items-center justify-center w-40 h-40 rounded-full border-4 border-gray-100 relative bg-white shadow-inner",
+      "value_text": "text-4xl font-black font-mono tracking-tighter"
+    },
+    "heatmap_overlay": {
+      "container": "relative w-full flex-1 overflow-hidden bg-gray-100 touch-none",
+      "pin": "absolute w-5 h-5 rounded-full border-[3px] border-white shadow-md transform -translate-x-1/2 -translate-y-1/2 cursor-pointer z-10 hover:scale-110 transition-transform"
+    },
+    "tags": {
+      "pill": "px-4 py-2 rounded-full border border-gray-200 text-sm font-medium bg-white hover:bg-gray-50 text-gray-700"
+    }
+  },
+  "image_urls": [
+    {
+      "url": "https://images.unsplash.com/photo-1721244654195-943615c56ac4?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjA2ODl8MHwxfHNlYXJjaHwxfHxtaW5pbWFsaXN0JTIwaG91c2UlMjBmbG9vciUyMHBsYW4lMjBibHVlcHJpbnR8ZW58MHx8fHwxNzc5ODg0ODk5fDA&ixlib=rb-4.1.0&q=85",
+      "category": "floor_plan_placeholder",
+      "description": "Architectural blueprint of a building. Use this as the default background image in the map canvas when the user has not uploaded a custom floor plan yet."
+    }
+  ],
+  "instructions_to_main_agent": [
+    "Architecture/Layout: Since the stack provided is React+Tailwind for a 'mobile app', build it as a mobile-first PWA web view. Use `max-w-md mx-auto h-[100dvh]` for the main container to simulate a mobile device screen.",
+    "Navigation: Do not use traditional web navbars. Use a bottom tab bar or floating action buttons overlaying the map for switching between 'Map View', 'History', and 'Settings/Export'.",
+    "Map Canvas: The core feature is the floor plan view. Make the floor plan an image wrapper that takes up most of the viewport. Implement a click/tap handler on the wrapper to 'drop a pin'. Extract the exact X/Y coordinates relative to the image size (e.g., using percentages) so pins scale properly.",
+    "RSSI Gauge: At the bottom of the map (or in a bottom sheet), show a MOCKED real-time RSSI signal gauge. A large number (e.g., -45 dBm) that occasionally fluctuates slightly using a `setInterval` to simulate a live reading.",
+    "Interactions: When dropping a pin, prompt the user with a dialog/drawer to select a tag (Living Room, Kitchen, Bedroom, Custom) and save the MOCKED current RSSI value at that location.",
+    "Pins & Heatmap: Render placed pins as absolute positioned dots on the map canvas. Color them based on RSSI value (>-60: Strong/Green, -60 to -80: Medium/Amber, <-80: Weak/Red). Provide a toggle for 'Heatmap' mode which simply adds large, blurred radial gradients behind the pins to simulate coverage.",
+    "Accessibility & Testing: EVERY interactive element (map area, buttons, tabs, dialogs) MUST have a `data-testid` attribute (e.g., `data-testid='floorplan-canvas'`, `data-testid='add-reading-btn'`).",
+    "Font Loading: Include `<link href='https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=Work+Sans:wght@500;700&display=swap' rel='stylesheet'>` in the HTML head and configure Tailwind to use these.",
+    "No Authentication is required. Data can be persisted in memory or localStorage."
+  ]
+}
