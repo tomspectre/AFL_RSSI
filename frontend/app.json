@@ -10,8 +10,13 @@
     "newArchEnabled": true,
     "ios": {
       "supportsTablet": true,
+      "bundleIdentifier": "com.wifisignal.mapper",
+      "entitlements": {
+        "com.apple.developer.networking.wifi-info": true
+      },
       "infoPlist": {
-        "NSPhotoLibraryUsageDescription": "Select floor plan images for signal mapping"
+        "NSPhotoLibraryUsageDescription": "Select floor plan images for signal mapping",
+        "NSLocationWhenInUseUsageDescription": "Location is needed to read WiFi signal strength"
       }
     },
     "android": {

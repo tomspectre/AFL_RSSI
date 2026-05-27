@@ -6,6 +6,7 @@ import {
 import { Image } from 'expo-image';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
+import * as Location from 'expo-location';
 import { COLORS, getSignalColor, getSignalQuality } from '@/src/constants/theme';
 import { api } from '@/src/api/client';
 import { useWiFiSignal } from '@/src/hooks/useWiFiSignal';
@@ -47,6 +48,13 @@ export default function ScannerScreen() {
   const loadData = useCallback(async () => {
     try {
       setLoading(true);
+      // Request location permission (required for iOS WiFi signal access)
+      if (Platform.OS === 'ios') {
+        const { status } = await Location.requestForegroundPermissionsAsync();
+        if (status !== 'granted') {
+          console.log('Location permission not granted - WiFi signal may be limited');
+        }
+      }
       const pid = await storage.getItem('active_project_id', '');
       if (pid && typeof pid === 'string' && pid.length > 0) {
         const [proj, reads] = await Promise.all([api.getProject(pid), api.getReadings(pid)]);

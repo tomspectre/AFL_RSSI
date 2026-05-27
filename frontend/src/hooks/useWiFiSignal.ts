@@ -2,10 +2,11 @@ import { useEffect, useState, useRef, useCallback } from 'react';
 import NetInfo, { NetInfoStateType } from '@react-native-community/netinfo';
 import { Platform } from 'react-native';
 import { api } from '@/src/api/client';
+import { getWifiInfo as getNativeWifi } from '@/modules/wifi-signal';
 
 const MAX_HISTORY = 60;
 
-// Convert Android strength (0-100) to approximate dBm
+// Android NetInfo strength (0-100) → approximate dBm
 function strengthToRSSI(strength: number): number {
   return Math.round((strength / 100) * 45 - 100);
 }
@@ -14,7 +15,7 @@ export interface WiFiReading {
   timestamp: number;
   rssi: number | null;
   strength: number | null;
-  source: string; // 'netinfo' | 'feed' | 'manual' | 'shortcut'
+  source: string; // 'native' | 'netinfo' | 'feed' | 'manual'
 }
 
 export interface WiFiState {
@@ -41,9 +42,30 @@ export function useWiFiSignal(intervalMs = 1000) {
   });
   const [history, setHistory] = useState<WiFiReading[]>([]);
   const mountedRef = useRef(true);
-  const lastFeedTimestampRef = useRef('');
+  const lastFeedTsRef = useRef('');
 
-  // Fetch local NetInfo data
+  // ── Priority 1: Native iOS module (NEHotspotNetwork) ──
+  const fetchNative = useCallback(async (): Promise<WiFiReading | null> => {
+    if (Platform.OS !== 'ios') return null;
+    try {
+      const info = await getNativeWifi();
+      if (!info) return null;
+      setWifi(prev => ({
+        ...prev,
+        ssid: info.ssid,
+        bssid: info.bssid,
+        rssi: info.rssi,
+        signalStrength: info.signalStrength,
+        isConnected: true,
+        isWifi: true,
+        isReal: true,
+        source: 'native',
+      } as any));
+      return { timestamp: Date.now(), rssi: info.rssi, strength: null, source: 'native' };
+    } catch { return null; }
+  }, []);
+
+  // ── Priority 2: NetInfo (Android signal strength) ──
   const fetchNetInfo = useCallback(async (): Promise<WiFiReading | null> => {
     try {
       const state = await NetInfo.fetch();
@@ -61,30 +83,22 @@ export function useWiFiSignal(intervalMs = 1000) {
         ipAddress: details?.ipAddress ?? null,
         isConnected: state.isConnected ?? false,
         isWifi,
-        platform: Platform.OS,
         ...(rssi !== null ? { rssi, strength: rawStrength, isReal: true, source: 'netinfo' } : {}),
       }));
 
-      if (rssi !== null) {
-        return { timestamp: Date.now(), rssi, strength: rawStrength, source: 'netinfo' };
-      }
-      return null;
-    } catch {
-      return null;
-    }
+      return rssi !== null ? { timestamp: Date.now(), rssi, strength: rawStrength, source: 'netinfo' } : null;
+    } catch { return null; }
   }, []);
 
-  // Poll the backend signal feed for data from external sources
+  // ── Priority 3: Backend signal feed (Shortcuts, scripts, routers) ──
   const fetchFeed = useCallback(async (): Promise<WiFiReading[]> => {
     try {
       const entries: any[] = await api.getSignalFeed(60);
       if (!entries.length) return [];
-
       const lastTs = entries[entries.length - 1]?.timestamp ?? '';
-      if (lastTs === lastFeedTimestampRef.current) return []; // no new data
-      lastFeedTimestampRef.current = lastTs;
+      if (lastTs === lastFeedTsRef.current) return [];
+      lastFeedTsRef.current = lastTs;
 
-      // Update wifi state with latest feed entry
       const latest = entries[entries.length - 1];
       setWifi(prev => ({
         ...prev,
@@ -101,9 +115,7 @@ export function useWiFiSignal(intervalMs = 1000) {
         strength: null,
         source: e.source ?? 'feed',
       }));
-    } catch {
-      return [];
-    }
+    } catch { return []; }
   }, []);
 
   useEffect(() => {
@@ -112,27 +124,30 @@ export function useWiFiSignal(intervalMs = 1000) {
     const tick = async () => {
       if (!mountedRef.current) return;
 
-      // Try local NetInfo first (Android)
-      const local = await fetchNetInfo();
+      // Try native iOS module first
+      let localReading = await fetchNative();
 
-      // Also check the backend feed
+      // Then try NetInfo (mainly for Android)
+      if (!localReading) {
+        localReading = await fetchNetInfo();
+      }
+
+      // Also check backend feed for external sources
       const feedEntries = await fetchFeed();
 
       setHistory(prev => {
         let next = [...prev];
 
-        // Add feed entries not already in history
         if (feedEntries.length > 0) {
-          next = feedEntries; // feed replaces local when available
+          // Merge feed entries (they replace local when available)
+          next = feedEntries;
         }
 
-        // Add local reading if we have one and no feed data
-        if (local && feedEntries.length === 0) {
-          next = [...prev, local];
+        if (localReading && feedEntries.length === 0) {
+          next = [...prev, localReading];
         }
 
-        // If no data from either source, add a null entry
-        if (!local && feedEntries.length === 0) {
+        if (!localReading && feedEntries.length === 0) {
           next = [...prev, { timestamp: Date.now(), rssi: null, strength: null, source: 'none' }];
         }
 
@@ -143,22 +158,15 @@ export function useWiFiSignal(intervalMs = 1000) {
     tick();
     const id = setInterval(tick, intervalMs);
     return () => { mountedRef.current = false; clearInterval(id); };
-  }, [fetchNetInfo, fetchFeed, intervalMs]);
+  }, [fetchNative, fetchNetInfo, fetchFeed, intervalMs]);
 
-  // Manual push: call this to add a reading from URL scheme or manual input
   const pushReading = useCallback((rssi: number, ssid?: string, source = 'manual') => {
     api.postSignalFeed({ rssi, ssid, source }).catch(() => {});
     setHistory(prev => {
       const next = [...prev, { timestamp: Date.now(), rssi, strength: null, source }];
       return next.length > MAX_HISTORY ? next.slice(-MAX_HISTORY) : next;
     });
-    setWifi(prev => ({
-      ...prev,
-      rssi,
-      ssid: ssid ?? prev.ssid,
-      isReal: true,
-      source,
-    }));
+    setWifi(prev => ({ ...prev, rssi, ssid: ssid ?? prev.ssid, isReal: true, source }));
   }, []);
 
   return { wifi, history, pushReading };

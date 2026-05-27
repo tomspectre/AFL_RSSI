@@ -6,11 +6,12 @@ A mobile app for WiFi signal mapping. Technicians walk through buildings, measur
 ## Architecture
 - **Backend**: FastAPI + MongoDB (port 8001)
 - **Frontend**: Expo Router (SDK 54) with tab navigation
-- **Signal Data Sources**:
-  - Android: `@react-native-community/netinfo` (real WiFi strength)
-  - iOS: Signal Feed API (external sources push data via HTTP or URL scheme)
-  - Any platform: Backend signal feed endpoint (`POST /api/signal-feed`)
-  - Deep links: `frontend://wifi?rssi=-65&ssid=NetworkName`
+- **Native Module**: Custom `WifiSignalModule` (Swift) reads real iOS WiFi signal via `NEHotspotNetwork.fetchCurrent()`
+- **Signal Data Sources** (priority order):
+  1. **iOS native module** — `NEHotspotNetwork.signalStrength` (0.0-1.0 → dBm). Requires development build + `com.apple.developer.networking.wifi-info` entitlement + location permission
+  2. **Android NetInfo** — `@react-native-community/netinfo` `details.strength` (0-100 → dBm). Works in Expo Go
+  3. **Backend signal feed** — `POST /api/signal-feed` accepts data from external sources (scripts, routers, Shortcuts)
+  4. **Deep links** — `frontend://wifi?rssi=-65&ssid=...` for Shortcut integration
 
 ## Data Flow
 1. Signal data arrives from NetInfo (Android), signal feed API, or deep links
