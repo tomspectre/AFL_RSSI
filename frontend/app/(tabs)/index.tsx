@@ -6,10 +6,11 @@ import {
 import { Image } from 'expo-image';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { COLORS, getSignalColor, getSignalQuality } from '@/src/constants/theme';
+import { COLORS, getSignalColor } from '@/src/constants/theme';
 import { api } from '@/src/api/client';
-import { useRSSI } from '@/src/hooks/useRSSI';
+import { useWiFiSignal } from '@/src/hooks/useWiFiSignal';
 import { RSSIGauge } from '@/src/components/RSSIGauge';
+import { SignalChart } from '@/src/components/SignalChart';
 import { TagModal } from '@/src/components/TagModal';
 import { storage } from '@/src/utils/storage';
 
@@ -38,7 +39,7 @@ interface Project {
 
 export default function ScannerScreen() {
   const insets = useSafeAreaInsets();
-  const { rssi } = useRSSI();
+  const { wifi, history } = useWiFiSignal(1000);
   const [project, setProject] = useState<Project | null>(null);
   const [readings, setReadings] = useState<Reading[]>([]);
   const [loading, setLoading] = useState(true);
@@ -82,12 +83,18 @@ export default function ScannerScreen() {
     setShowTagModal(true);
   };
 
+  const currentRSSI = wifi.rssi ?? -70; // fallback for saving
+
   const handleSave = async (tag: string, customTag?: string, notes?: string) => {
     if (!tapPos || !project) return;
     try {
       await api.createReading(project.id, {
-        rssi, x_percent: tapPos.x, y_percent: tapPos.y,
-        tag, custom_tag: customTag, notes,
+        rssi: currentRSSI,
+        x_percent: tapPos.x,
+        y_percent: tapPos.y,
+        tag,
+        custom_tag: customTag,
+        notes,
       });
       const reads = await api.getReadings(project.id);
       setReadings(reads);
@@ -97,6 +104,7 @@ export default function ScannerScreen() {
     }
   };
 
+  // --- Empty states ---
   if (loading) {
     return (
       <View style={[styles.centered, { paddingTop: insets.top + 60 }]} testID="scanner-loading">
@@ -107,41 +115,52 @@ export default function ScannerScreen() {
 
   if (!project) {
     return (
-      <View style={[styles.centered, { paddingTop: insets.top + 60 }]} testID="scanner-empty">
+      <View style={[styles.centered, { paddingTop: insets.top + 40 }]} testID="scanner-empty">
         <Ionicons name="wifi" size={56} color={COLORS.border} />
         <Text style={styles.emptyTitle}>No Active Project</Text>
         <Text style={styles.emptySub}>
           Go to the Projects tab to create{'\n'}or select a project
         </Text>
         <View style={styles.gaugeSpacer}>
-          <RSSIGauge rssi={rssi} />
+          <RSSIGauge wifi={wifi} />
         </View>
+        <SignalChart history={history} />
       </View>
     );
   }
 
   if (!project.floor_plan_base64) {
     return (
-      <View style={[styles.centered, { paddingTop: insets.top + 60 }]} testID="scanner-no-plan">
-        <Ionicons name="image-outline" size={56} color={COLORS.border} />
-        <Text style={styles.emptyTitle}>No Floor Plan</Text>
-        <Text style={styles.emptySub}>
-          Upload a floor plan from the{'\n'}Projects tab to start mapping
-        </Text>
-        <View style={styles.gaugeSpacer}>
-          <RSSIGauge rssi={rssi} />
+      <ScrollView
+        style={[styles.root, { paddingTop: insets.top }]}
+        contentContainerStyle={styles.scrollContent}
+        testID="scanner-no-plan"
+      >
+        <View style={styles.emptyBlock}>
+          <Ionicons name="image-outline" size={56} color={COLORS.border} />
+          <Text style={styles.emptyTitle}>No Floor Plan</Text>
+          <Text style={styles.emptySub}>
+            Upload a floor plan from the{'\n'}Projects tab to start mapping
+          </Text>
         </View>
-      </View>
+        <RSSIGauge wifi={wifi} />
+        <View style={{ height: 16 }} />
+        <SignalChart history={history} />
+      </ScrollView>
     );
   }
 
+  // --- Main scanner view ---
   return (
     <View style={[styles.root, { paddingTop: insets.top }]} testID="scanner-screen">
       {/* Header */}
       <View style={styles.header}>
         <View style={styles.headerLeft}>
           <Text style={styles.headerTitle} numberOfLines={1}>{project.name}</Text>
-          <Text style={styles.headerSub}>{readings.length} readings</Text>
+          <Text style={styles.headerSub}>
+            {readings.length} readings
+            {wifi.ssid ? ` · ${wifi.ssid}` : ''}
+          </Text>
         </View>
         <Pressable
           testID="toggle-heatmap-btn"
@@ -156,12 +175,12 @@ export default function ScannerScreen() {
         </Pressable>
       </View>
 
-      {/* Floor plan canvas */}
       <ScrollView
         style={styles.scroll}
         contentContainerStyle={styles.scrollContent}
         refreshControl={<RefreshControl refreshing={false} onRefresh={loadData} />}
       >
+        {/* Floor plan canvas */}
         <View style={[styles.canvasOuter, { width: canvasW, height: canvasH }]}>
           <Pressable
             testID="floor-plan-canvas"
@@ -189,37 +208,41 @@ export default function ScannerScreen() {
             ))}
 
             {/* Pins */}
-            {readings.map((r) => {
-              const color = getSignalColor(r.rssi);
-              return (
-                <View
-                  key={`p-${r.id}`}
-                  testID={`pin-${r.id}`}
-                  pointerEvents="none"
-                  style={[styles.pin, {
-                    left: (r.x_percent / 100) * canvasW - PIN_SIZE / 2,
-                    top: (r.y_percent / 100) * canvasH - PIN_SIZE / 2,
-                    backgroundColor: color,
-                  }]}
-                >
-                  <Text style={styles.pinLabel}>{r.rssi}</Text>
-                </View>
-              );
-            })}
+            {readings.map((r) => (
+              <View
+                key={`p-${r.id}`}
+                testID={`pin-${r.id}`}
+                pointerEvents="none"
+                style={[styles.pin, {
+                  left: (r.x_percent / 100) * canvasW - PIN_SIZE / 2,
+                  top: (r.y_percent / 100) * canvasH - PIN_SIZE / 2,
+                  backgroundColor: getSignalColor(r.rssi),
+                }]}
+              >
+                <Text style={styles.pinLabel}>{r.rssi}</Text>
+              </View>
+            ))}
           </Pressable>
         </View>
 
         <Text style={styles.hint}>Tap on the floor plan to place a signal reading</Text>
+
+        {/* Real-time signal chart */}
+        <View style={{ marginTop: 12 }}>
+          <SignalChart history={history} />
+        </View>
+
+        <View style={{ height: 16 }} />
       </ScrollView>
 
       {/* Bottom RSSI bar */}
       <View style={styles.rssiBar}>
-        <RSSIGauge rssi={rssi} compact />
+        <RSSIGauge wifi={wifi} compact />
       </View>
 
       <TagModal
         visible={showTagModal}
-        rssi={rssi}
+        rssi={currentRSSI}
         onClose={() => setShowTagModal(false)}
         onSave={handleSave}
       />
@@ -233,16 +256,16 @@ const styles = StyleSheet.create({
     flex: 1, backgroundColor: COLORS.background,
     alignItems: 'center', justifyContent: 'center', paddingHorizontal: 32,
   },
-  emptyTitle: {
-    fontSize: 20, fontWeight: '700', color: COLORS.textMain, marginTop: 16,
-  },
+  emptyBlock: { alignItems: 'center', paddingVertical: 32 },
+  emptyTitle: { fontSize: 20, fontWeight: '700', color: COLORS.textMain, marginTop: 16 },
   emptySub: {
     fontSize: 14, color: COLORS.textMuted, textAlign: 'center', marginTop: 8, lineHeight: 20,
   },
-  gaugeSpacer: { marginTop: 32 },
+  gaugeSpacer: { marginTop: 24, marginBottom: 16 },
   header: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
-    paddingHorizontal: 16, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: COLORS.border,
+    paddingHorizontal: 16, paddingVertical: 12,
+    borderBottomWidth: 1, borderBottomColor: COLORS.border,
   },
   headerLeft: { flex: 1, marginRight: 12 },
   headerTitle: { fontSize: 18, fontWeight: '700', color: COLORS.textMain },
@@ -265,12 +288,11 @@ const styles = StyleSheet.create({
     position: 'absolute', width: PIN_SIZE, height: PIN_SIZE, borderRadius: PIN_SIZE / 2,
     alignItems: 'center', justifyContent: 'center',
     borderWidth: 2.5, borderColor: COLORS.white,
-    shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.2, shadowRadius: 3, elevation: 3,
+    shadowColor: '#000', shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.2, shadowRadius: 3, elevation: 3,
   },
   pinLabel: { fontSize: 8, fontWeight: '800', color: COLORS.white },
-  hint: {
-    fontSize: 12, color: COLORS.textLight, marginTop: 12, fontStyle: 'italic',
-  },
+  hint: { fontSize: 12, color: COLORS.textLight, marginTop: 12, fontStyle: 'italic' },
   rssiBar: {
     borderTopWidth: 1, borderTopColor: COLORS.border,
     paddingHorizontal: 16, paddingVertical: 10, backgroundColor: COLORS.white,
